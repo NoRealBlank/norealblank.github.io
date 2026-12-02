@@ -1,11 +1,15 @@
 metadata:
-  last_updated: '2026-08-10'
+  last_updated: '2026-12-02'
 papers:
+  TEelyNcAAAAJ:d1gkVwhDpl0C:
+    citations: 0
+    title: 'CoCarry: Contact-Support-Structured Retargeting for Dual-Humanoid Cooperative Carrying'
+    year: '2026'
   TEelyNcAAAAJ:u-x6o8ySG0sC:
     citations: 4
     title: Velocity potential field modulation for dense coordination of polytopic swarms and its application to assistive robotic furniture
     year: '2025'
   TEelyNcAAAAJ:u5HHmVD_uO8C:
-    citations: 2
+    citations: 5
     title: Bridging the latency gap with a continuous stream evaluation framework in event-driven perception
     year: '2026'
