@@ -22,7 +22,7 @@
   }
 
   h2.bibliography {
-    color: var(--global-text-color-light);
+    color: var(--global-divider-color);
     border-top: 1px solid var(--global-divider-color);
     padding-top: 0.5rem;
     margin-top: 1.25rem;
@@ -48,19 +48,22 @@
         margin-bottom: 0;
       }
 
+      $thumbnail-width: 86px;
+      $thumbnail-gap: 0.75rem;
+
       .publication-entry {
         display: grid;
         grid-template-columns: minmax(0, 1fr);
-        gap: 0.75rem;
+        gap: $thumbnail-gap;
         align-items: start;
       }
 
       .publication-entry-with-media {
-        grid-template-columns: 86px minmax(0, 1fr);
+        grid-template-columns: $thumbnail-width minmax(0, 1fr);
       }
 
       .publication-media {
-        width: 86px;
+        width: $thumbnail-width;
         max-width: 100%;
         margin-inline: 0;
 
@@ -124,8 +127,6 @@
 
             &:hover {
               color: var(--global-theme-color);
-              text-decoration: underline;
-              text-underline-offset: 3px;
             }
           }
         }
@@ -151,12 +152,10 @@
         line-height: 1.55;
 
         a {
-          color: inherit;
-          border-bottom: 1px dashed var(--global-theme-color);
+          color: var(--global-theme-color);
 
           &:hover {
-            border-bottom-style: solid;
-            text-decoration: none;
+            color: var(--global-text-color);
           }
         }
 
@@ -212,10 +211,9 @@
           text-transform: none;
 
           &:hover {
-            color: var(--global-theme-color);
+            color: var(--global-text-color);
             background: transparent;
-            text-decoration: underline;
-            text-underline-offset: 3px;
+            text-decoration: none;
           }
 
           &:focus-visible {
@@ -246,7 +244,7 @@
           vertical-align: middle;
 
           &:hover {
-            text-decoration: underline;
+            color: var(--global-theme-color);
           }
         }
       }
@@ -281,6 +279,50 @@
         -ms-transition: 0.15s ease;
         -o-transition: 0.15s ease;
         transition: all 0.15s ease;
+      }
+
+      // Let long citations use the thumbnail column on narrow screens.
+      @media (max-width: 575.98px) {
+        .publication-entry-with-media .bibtex.hidden {
+          margin-inline-start: calc(0px - (#{$thumbnail-width} + #{$thumbnail-gap}));
+        }
+      }
+
+      .bibtex.hidden {
+        margin-top: 0.375rem;
+        text-align: left;
+
+        pre {
+          margin: 0;
+          padding: 0.625rem 0.875rem;
+          border-left: 2px solid var(--global-divider-color);
+          border-radius: 0;
+          background: color-mix(in srgb, var(--global-text-color) 4%, var(--global-bg-color));
+          color: color-mix(in srgb, var(--global-text-color) 78%, var(--global-bg-color));
+          font-size: 0.75rem;
+          line-height: 1.5;
+          white-space: pre-wrap;
+          overflow-wrap: anywhere;
+        }
+
+        code {
+          font: inherit;
+          color: inherit;
+          padding: 0;
+        }
+
+        .copy {
+          color: var(--global-text-color-light);
+          background: transparent;
+          font-size: 0.75rem;
+          padding: 0.375rem 0.5rem;
+          opacity: 1;
+
+          &:hover,
+          &:focus-visible {
+            color: var(--global-theme-color);
+          }
+        }
       }
 
       div.abstract.hidden {

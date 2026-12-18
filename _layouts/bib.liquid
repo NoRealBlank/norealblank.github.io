@@ -370,9 +370,7 @@
     {% if entry.bibtex_show %}
       <!-- Hidden bibtex block -->
       <div class="bibtex hidden" id="bib-{{ entry.key }}" hidden>
-        {% highlight bibtex %}
-        {{- entry.bibtex | hideCustomBibtex -}}
-        {% endhighlight %}
+        <pre><code>{{ entry.bibtex | hideCustomBibtex | strip | escape }}</code></pre>
       </div>
     {% endif %}
 

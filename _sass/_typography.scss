@@ -81,27 +81,14 @@ table {
   }
 }
 
-// Make inline links distinguishable without relying on color alone.
-.post article > p a,
-.about-bio p a {
-  text-decoration: underline;
-  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
-  text-underline-offset: 3px;
-
-  &:hover,
-  &:focus-visible {
-    text-decoration-color: currentColor;
-  }
-}
-
 a,
 table.table a {
   color: var(--global-theme-color);
+  text-decoration: none;
 
   &:hover {
-    color: var(--global-theme-color);
-    text-decoration: underline;
-    text-underline-offset: 3px;
+    color: var(--global-text-color);
+    text-decoration: none;
   }
 
   &:hover:after :not(.nav-item.dropdown) {
