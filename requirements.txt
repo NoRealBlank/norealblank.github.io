@@ -1,6 +1,0 @@
-nbconvert
-pyyaml
-rendercv[full]
-beautifulsoup4
-requests[socks]
-bibtexparser==1.4.4
