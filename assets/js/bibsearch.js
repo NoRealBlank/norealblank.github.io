@@ -1,9 +1,12 @@
 import { highlightSearchTerm } from "./highlight-search-term.js";
 
 document.addEventListener("DOMContentLoaded", function () {
-  // actual bibsearch logic
-  const filterItems = (searchTerm) => {
-    document.querySelectorAll(".bibliography, .unloaded").forEach((element) => element.classList.remove("unloaded"));
+  const input = document.getElementById("bibsearch");
+  const empty = document.getElementById("bibsearch-empty");
+  const filterItems = (value) => {
+    const searchTerm = value.trim().toLowerCase();
+    empty.hidden = true;
+    document.querySelectorAll(".publications .unloaded").forEach((element) => element.classList.remove("unloaded"));
 
     // highlight-search-term
     if (CSS.highlights) {
@@ -48,23 +51,31 @@ document.addEventListener("DOMContentLoaded", function () {
         element.classList.add("unloaded");
       }
     });
+    empty.hidden = Boolean(document.querySelector(".bibliography > li:not(.unloaded)"));
   };
 
-  const updateInputField = () => {
-    const hashValue = decodeURIComponent(window.location.hash.substring(1)); // Remove the '#' character
-    document.getElementById("bibsearch").value = hashValue;
-    filterItems(hashValue);
-  };
-
-  // Sensitive search. Only start searching if there's been no input for 300 ms
   let timeoutId;
-  document.getElementById("bibsearch").addEventListener("input", function () {
-    clearTimeout(timeoutId); // Clear the previous timeout
-    const searchTerm = this.value.toLowerCase();
-    timeoutId = setTimeout(filterItems(searchTerm), 300);
+  const updateInputField = () => {
+    clearTimeout(timeoutId);
+    let fragment = window.location.hash.slice(1);
+    try {
+      fragment = decodeURIComponent(fragment);
+    } catch {
+      // A malformed escape sequence is still a valid literal search term.
+    }
+
+    // A paper link can point to an entry hidden by the previous search.
+    const target = fragment ? document.getElementById(fragment) : null;
+    const paper = target?.closest(".publication-content");
+    input.value = paper ? "" : fragment;
+    filterItems(input.value);
+    if (paper) paper.scrollIntoView();
+  };
+
+  input.addEventListener("input", () => {
+    clearTimeout(timeoutId);
+    timeoutId = setTimeout(() => filterItems(input.value), 300);
   });
-
-  window.addEventListener("hashchange", updateInputField); // Update the filter when the hash changes
-
-  updateInputField(); // Update filter when page loads
+  window.addEventListener("hashchange", updateInputField);
+  updateInputField();
 });

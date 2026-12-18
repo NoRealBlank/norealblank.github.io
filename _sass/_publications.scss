@@ -22,7 +22,7 @@
   }
 
   h2.bibliography {
-    color: var(--global-divider-color);
+    color: var(--global-text-color-light);
     border-top: 1px solid var(--global-divider-color);
     padding-top: 0.5rem;
     margin-top: 1.25rem;
@@ -74,6 +74,7 @@
       }
 
       .publication-content {
+        scroll-margin-top: 64px;
         min-width: 0;
       }
 
@@ -197,7 +198,7 @@
         gap: 0.25rem 0.8125rem;
         margin-top: 0.375rem;
 
-        a.btn {
+        .btn {
           color: var(--global-theme-color);
           background: transparent;
           border: 0;
@@ -228,7 +229,7 @@
       }
 
       @media (pointer: coarse) {
-        .links a.btn {
+        .links .btn {
           display: inline-flex;
           align-items: center;
           min-height: 44px;

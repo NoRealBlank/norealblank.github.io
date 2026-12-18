@@ -1,19 +1,15 @@
 $(document).ready(function () {
-  // add toggle functionality to abstract, award and bibtex buttons
-  $("a.abstract").click(function () {
-    $(this).parent().parent().find(".abstract.hidden").toggleClass("open");
-    $(this).parent().parent().find(".award.hidden.open").toggleClass("open");
-    $(this).parent().parent().find(".bibtex.hidden.open").toggleClass("open");
-  });
-  $("a.award").click(function () {
-    $(this).parent().parent().find(".abstract.hidden.open").toggleClass("open");
-    $(this).parent().parent().find(".award.hidden").toggleClass("open");
-    $(this).parent().parent().find(".bibtex.hidden.open").toggleClass("open");
-  });
-  $("a.bibtex").click(function () {
-    $(this).parent().parent().find(".abstract.hidden.open").toggleClass("open");
-    $(this).parent().parent().find(".award.hidden.open").toggleClass("open");
-    $(this).parent().parent().find(".bibtex.hidden").toggleClass("open");
+  $(".publication-content .links").on("click", ".abstract, .award, .bibtex", function () {
+    const entry = this.closest(".publication-content");
+    const type = ["abstract", "award", "bibtex"].find((name) => this.classList.contains(name));
+    entry.querySelectorAll(":scope > .hidden").forEach((panel) => {
+      const open = panel.classList.contains(type) && !panel.classList.contains("open");
+      panel.classList.toggle("open", open);
+      if (panel.classList.contains("bibtex")) {
+        panel.hidden = !open;
+        entry.querySelector("button.bibtex").setAttribute("aria-expanded", String(open));
+      }
+    });
   });
   $("a").removeClass("waves-effect waves-light");
 
@@ -55,6 +51,6 @@ $(document).ready(function () {
 
   // trigger popovers
   $('[data-toggle="popover"]').popover({
-    trigger: "hover",
+    trigger: "hover focus",
   });
 });

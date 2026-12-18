@@ -1,4 +1,15 @@
 {% if site.bib_search %}
   <script src="{{ '/assets/js/bibsearch.js' | relative_url | bust_file_cache }}" type="module"></script>
-  <input type="text" id="bibsearch" spellcheck="false" autocomplete="off" class="search bibsearch-form-input" placeholder="Type to filter">
+  <div role="search">
+    <input
+      type="text"
+      id="bibsearch"
+      aria-label="Filter publications"
+      spellcheck="false"
+      autocomplete="off"
+      class="search bibsearch-form-input"
+      placeholder="Type to filter"
+    >
+    <p id="bibsearch-empty" class="mt-3" role="status" hidden>No matching publications.</p>
+  </div>
 {% endif %}

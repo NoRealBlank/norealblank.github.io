@@ -1,0 +1,5 @@
+pyyaml
+beautifulsoup4
+scholarly==1.7.11
+httpx[socks]>=0.27,<1
+bibtexparser==1.4.4

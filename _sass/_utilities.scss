@@ -141,7 +141,7 @@ html.transition *:after {
   }
 
   &:active .copy,
-  &:focus .copy,
+  &:focus-within .copy,
   &:hover .copy {
     color: var(--global-hover-color);
     opacity: 1;
@@ -299,6 +299,11 @@ nav[data-toggle="toc"] {
   box-shadow: rgba(0, 0, 0, 0.05) 0px 1px 2px;
   border-radius: 6px;
   padding: 8px 12px;
+}
+
+.bibsearch-form-input:focus {
+  outline: 2px solid var(--global-theme-color);
+  outline-offset: 2px;
 }
 
 .newsletter-form-input:focus {

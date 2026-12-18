@@ -36,12 +36,12 @@ body.sticky-bottom-footer {
   max-width: v.$max-content-width;
 }
 
-.container[role="main"] {
+main.container {
   margin-top: 24px !important;
 }
 
 @media (max-width: 575px) {
-  .container[role="main"] {
+  main.container {
     margin-top: 18px !important;
   }
 }

@@ -1,7 +1,9 @@
 // Keep a still preview visible while progressively loading the animation.
 (() => {
   const previews = document.querySelectorAll("img[data-preview-low][data-preview-high]");
-  if (!previews.length) return;
+  if (!previews.length || window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+
+  const smallScreen = window.matchMedia("(max-width: 575.98px)");
 
   const connection = navigator.connection;
   const saveData = connection && (connection.saveData || ["slow-2g", "2g"].includes(connection.effectiveType));
@@ -31,7 +33,12 @@
       : null;
 
   function scheduleHigh(preview) {
-    if (saveData) return;
+    // The lightweight animation already covers an 86px thumbnail. Let
+    // medium-zoom fetch the larger animation only when the reader opens it.
+    if (saveData || smallScreen.matches) {
+      preview.dataset.zoomSrc = preview.dataset.previewHigh;
+      return;
+    }
     // Give the lightweight animation time to appear before upgrading.
     window.setTimeout(() => {
       const upgrade = () => {
