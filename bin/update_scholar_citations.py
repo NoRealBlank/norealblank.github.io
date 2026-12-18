@@ -1,132 +1,159 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 
-import os
+import math
+import re
 import sys
+import time
+from datetime import date, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from urllib.parse import parse_qs, urlsplit
+
+import requests
 import yaml
-from datetime import datetime
-from scholarly import scholarly
+from bs4 import BeautifulSoup
 
 
-def load_scholar_user_id() -> str:
-    """Load the Google Scholar user ID from the configuration file."""
-    config_file = "_data/socials.yml"
-    if not os.path.exists(config_file):
-        print(
-            f"Configuration file {config_file} not found. Please ensure the file exists and contains your Google Scholar user ID."
-        )
-        sys.exit(1)
-    try:
-        with open(config_file, "r") as f:
-            config = yaml.safe_load(f)
-        scholar_user_id = config.get("scholar_userid")
-        if not scholar_user_id:
-            print(
-                "No 'scholar_userid' found in the configuration file. Please add 'scholar_userid' to _data/socials.yml."
-            )
-            sys.exit(1)
-        return scholar_user_id
-    except yaml.YAMLError as e:
-        print(
-            f"Error parsing YAML file {config_file}: {e}. Please check the file for correct YAML syntax."
-        )
-        sys.exit(1)
+SCHOLAR_URL = "https://scholar.google.com/citations"
+OUTPUT_FILE = Path("_data/citations.yml")
+PAGE_SIZE = 100
+MAX_ATTEMPTS = 3
+FETCH_BUDGET_SECONDS = 180
+RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 
 
-SCHOLAR_USER_ID: str = load_scholar_user_id()
-OUTPUT_FILE: str = "_data/citations.yml"
-
-
-def get_scholar_citations() -> None:
-    """Fetch and update Google Scholar citation data."""
-    print(f"Fetching citations for Google Scholar ID: {SCHOLAR_USER_ID}")
-    today = datetime.now().strftime("%Y-%m-%d")
-
-    # Check if the output file was already updated today
-    if os.path.exists(OUTPUT_FILE):
+def retry_delay(retry_after, attempt):
+    """Retry-After can specify either seconds or an HTTP date."""
+    if retry_after:
+        value = retry_after.strip()
+        if re.fullmatch(r"[0-9]+", value):
+            return int(value)
         try:
-            with open(OUTPUT_FILE, "r") as f:
-                existing_data = yaml.safe_load(f)
-            if (
-                existing_data
-                and "metadata" in existing_data
-                and "last_updated" in existing_data["metadata"]
-            ):
-                print(f"Last updated on: {existing_data['metadata']['last_updated']}")
-                if existing_data["metadata"]["last_updated"] == today:
-                    print("Citations data is already up-to-date. Skipping fetch.")
-                    return
-        except Exception as e:
-            print(
-                f"Warning: Could not read existing citation data from {OUTPUT_FILE}: {e}. The file may be missing or corrupted."
-            )
+            retry_at = parsedate_to_datetime(value)
+            if retry_at.tzinfo is None:
+                retry_at = retry_at.replace(tzinfo=timezone.utc)
+            return max(0, math.ceil(retry_at.timestamp() - time.time()))
+        except (ValueError, TypeError, OverflowError):
+            pass
+    return 15 * 2 ** (attempt - 1)
 
-    citation_data = {"metadata": {"last_updated": today}, "papers": {}}
 
-    scholarly.set_timeout(15)
-    scholarly.set_retries(3)
-    try:
-        author = scholarly.search_author_id(SCHOLAR_USER_ID)
-        author_data = scholarly.fill(author)
-    except Exception as e:
-        print(
-            f"Error fetching author data from Google Scholar for user ID '{SCHOLAR_USER_ID}': {e}. Please check your internet connection and Scholar user ID."
-        )
-        sys.exit(1)
-
-    if not author_data:
-        print(
-            f"Could not fetch author data for user ID '{SCHOLAR_USER_ID}'. Please verify the Scholar user ID and try again."
-        )
-        sys.exit(1)
-
-    if "publications" not in author_data:
-        print(f"No publications found in author data for user ID '{SCHOLAR_USER_ID}'.")
-        sys.exit(1)
-
-    for pub in author_data["publications"]:
+def fetch_page(session, author_id, offset, deadline):
+    params = {"user": author_id, "hl": "en", "pagesize": PAGE_SIZE}
+    if offset:
+        params["cstart"] = offset
+    page = f"Scholar publication list (cstart={offset})"
+    for attempt in range(1, MAX_ATTEMPTS + 1):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise RuntimeError(f"{page}: fetch time budget exhausted")
+        print(f"Fetching {page}, attempt {attempt}/{MAX_ATTEMPTS}")
+        retry_after = None
         try:
-            pub_id = pub.get("pub_id") or pub.get("author_pub_id")
-            if not pub_id:
-                print(
-                    f"Warning: No ID found for publication: {pub.get('bib', {}).get('title', 'Unknown')}. This publication will be skipped."
-                )
-                continue
+            with session.get(
+                SCHOLAR_URL,
+                params=params,
+                timeout=(min(5, remaining), min(15, remaining)),
+                allow_redirects=False,
+            ) as response:
+                if response.status_code == 200:
+                    return response.content
+                reason = f"HTTP {response.status_code}"
+                if response.is_redirect:
+                    location = urlsplit(response.headers["Location"]).path
+                    raise RuntimeError(f"{page}: {reason} redirect to {location}")
+                if response.status_code not in RETRYABLE_STATUS:
+                    raise RuntimeError(f"{page}: {reason}")
+                retry_after = response.headers.get("Retry-After")
+        except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as exc:
+            reason = f"{type(exc).__name__}: {exc}"
 
-            title = pub.get("bib", {}).get("title", "Unknown Title")
-            year = pub.get("bib", {}).get("pub_year", "Unknown Year")
-            citations = pub.get("num_citations", 0)
+        if attempt == MAX_ATTEMPTS:
+            raise RuntimeError(f"{page}: {reason} after {attempt} attempts")
+        delay = retry_delay(retry_after, attempt)
+        if delay >= deadline - time.monotonic():
+            raise RuntimeError(f"{page}: {reason}; retry delay of {delay}s exceeds remaining fetch time")
+        print(f"{page}: {reason}; retrying in {delay}s")
+        time.sleep(delay)
 
-            print(f"Found: {title} ({year}) - Citations: {citations}")
 
-            citation_data["papers"][pub_id] = {
-                "title": title,
-                "year": year,
-                "citations": citations,
-            }
-        except Exception as e:
-            print(
-                f"Error processing publication '{pub.get('bib', {}).get('title', 'Unknown')}': {e}. This publication will be skipped."
-            )
+def parse_publication(row, author_id):
+    link = row.select_one("a.gsc_a_at[href]")
+    citation_cell = row.select_one("td.gsc_a_c")
+    year_cell = row.select_one("td.gsc_a_y")
+    if link is None or citation_cell is None or year_cell is None:
+        raise ValueError("incomplete publication row")
+    title = link.get_text(" ", strip=True)
+    query = parse_qs(urlsplit(link["href"]).query)
+    paper_id = query.get("citation_for_view", [""])[0]
+    owner, _, publication = paper_id.partition(":")
+    if not title or owner != author_id or not publication:
+        raise ValueError(f"missing title or invalid publication ID {paper_id!r}")
 
-    # Compare new data with existing data
-    if existing_data and existing_data.get("papers") == citation_data["papers"]:
-        print("No changes in citation data. Skipping file update.")
+    # Scholar leaves the count blank for an uncited paper and sometimes marks a count with '*'.
+    count = citation_cell.get_text(strip=True)
+    if count and not re.fullmatch(r"(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\*?", count):
+        raise ValueError(f"invalid citation count {count!r} for {paper_id}")
+    return paper_id, {
+        "title": title,
+        "year": year_cell.get_text(strip=True) or "Unknown Year",
+        "citations": int(count.removesuffix("*").replace(",", "")) if count else 0,
+    }
+
+
+def fetch_publications(author_id):
+    papers = {}
+    deadline = time.monotonic() + FETCH_BUDGET_SECONDS
+    with requests.Session() as session:
+        while True:
+            offset = len(papers)
+            html = fetch_page(session, author_id, offset, deadline)
+            soup = BeautifulSoup(html, "html.parser")
+            rows = soup.select("#gsc_a_b > tr")
+            more = soup.select_one("button#gsc_bpf_more")
+            if not rows or more is None:
+                if soup.select_one("#captcha-form, #gs_captcha_f, .g-recaptcha"):
+                    raise ValueError(f"Scholar returned a verification page (HTTP 200) at cstart={offset}")
+                raise ValueError(f"Scholar returned HTTP 200 without a complete publication list at cstart={offset}")
+            for row in rows:
+                paper_id, paper = parse_publication(row, author_id)
+                if paper_id in papers:
+                    raise ValueError(f"repeated publication {paper_id} at cstart={offset}")
+                papers[paper_id] = paper
+            print(f"Read {len(rows)} publication(s) at cstart={offset}")
+            if more.has_attr("disabled") or more.get("aria-disabled") == "true":
+                return papers
+
+
+def get_scholar_citations():
+    socials = yaml.safe_load(Path("_data/socials.yml").read_text(encoding="utf-8")) or {}
+    author_id = socials.get("scholar_userid")
+    if not author_id:
+        raise ValueError("missing scholar_userid in _data/socials.yml")
+
+    existing = {}
+    if OUTPUT_FILE.exists():
+        existing = yaml.safe_load(OUTPUT_FILE.read_text(encoding="utf-8")) or {}
+    today = date.today().isoformat()
+    if existing.get("papers") and str(existing.get("metadata", {}).get("last_updated")) == today:
+        print("Citations already updated today; skipping fetch.")
         return
 
-    try:
-        with open(OUTPUT_FILE, "w") as f:
-            yaml.dump(citation_data, f, width=1000, sort_keys=True)
-        print(f"Citation data saved to {OUTPUT_FILE}")
-    except Exception as e:
-        print(
-            f"Error writing citation data to {OUTPUT_FILE}: {e}. Please check file permissions and disk space."
-        )
-        sys.exit(1)
+    papers = fetch_publications(author_id)
+    if papers == existing.get("papers"):
+        print("No changes in citation data.")
+        return
+    data = {"metadata": {"last_updated": today}, "papers": papers}
+    with TemporaryDirectory(dir=OUTPUT_FILE.parent, prefix=".citations-") as temp:
+        pending = Path(temp) / OUTPUT_FILE.name
+        pending.write_text(yaml.safe_dump(data, width=1000), encoding="utf-8")
+        pending.replace(OUTPUT_FILE)
+    print(f"Saved {len(papers)} publication(s) to {OUTPUT_FILE}")
 
 
 if __name__ == "__main__":
     try:
         get_scholar_citations()
-    except Exception as e:
-        print(f"Unexpected error: {e}")
-        sys.exit(1)
+    except Exception as exc:
+        sys.exit(f"Citation update failed: {exc}")

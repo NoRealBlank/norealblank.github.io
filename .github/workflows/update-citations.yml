@@ -7,6 +7,10 @@ on:
     - cron: "0 0 * * 5" # Friday
   workflow_dispatch:
 
+concurrency:
+  group: update-citations-${{ github.ref }}
+  cancel-in-progress: false
+
 jobs:
   update-citations:
     runs-on: ubuntu-latest
@@ -47,9 +51,10 @@ jobs:
         shell: bash
         run: |
           set +e
-          echo "🚀 Running citation update script (single attempt)..."
+          echo "🚀 Fetching the Google Scholar publication list..."
           start_time=$(date)
-          timeout 90 python bin/update_scholar_citations.py
+          # Give the script time to finish its bounded retries and report any HTTP error.
+          timeout 4m python -u bin/update_scholar_citations.py
           status=$?
           end_time=$(date)
           if [ $status -eq 0 ]; then
