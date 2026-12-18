@@ -1,5 +1,6 @@
 nbconvert
 pyyaml
 rendercv[full]
-scholarly
+beautifulsoup4
+requests[socks]
 bibtexparser==1.4.4
