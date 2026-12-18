@@ -10,9 +10,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from urllib.parse import parse_qs, urlsplit
 
-import requests
+import httpx
 import yaml
 from bs4 import BeautifulSoup
+from scholarly import ProxyGenerator
 
 
 SCHOLAR_URL = "https://scholar.google.com/citations"
@@ -23,7 +24,7 @@ FETCH_BUDGET_SECONDS = 180
 RETRYABLE_STATUS = {408, 429, 500, 502, 503, 504}
 
 
-def retry_delay(retry_after, attempt):
+def retry_delay(retry_after, attempt, *, require_header=False):
     """Retry-After can specify either seconds or an HTTP date."""
     if retry_after:
         value = retry_after.strip()
@@ -36,45 +37,51 @@ def retry_delay(retry_after, attempt):
             return max(0, math.ceil(retry_at.timestamp() - time.time()))
         except (ValueError, TypeError, OverflowError):
             pass
-    return 15 * 2 ** (attempt - 1)
+    return None if require_header else 15 * 2 ** (attempt - 1)
 
 
-def fetch_page(session, author_id, offset, deadline):
+def fetch_page(session, author_id):
     params = {"user": author_id, "hl": "en", "pagesize": PAGE_SIZE}
-    if offset:
-        params["cstart"] = offset
-    page = f"Scholar publication list (cstart={offset})"
+    deadline = time.monotonic() + FETCH_BUDGET_SECONDS
     for attempt in range(1, MAX_ATTEMPTS + 1):
         remaining = deadline - time.monotonic()
         if remaining <= 0:
-            raise RuntimeError(f"{page}: fetch time budget exhausted")
-        print(f"Fetching {page}, attempt {attempt}/{MAX_ATTEMPTS}")
-        retry_after = None
+            raise RuntimeError("Scholar fetch time budget exhausted")
+        print(f"Fetching Scholar publication list, attempt {attempt}/{MAX_ATTEMPTS}")
         try:
-            with session.get(
+            response = session.get(
                 SCHOLAR_URL,
                 params=params,
-                timeout=(min(5, remaining), min(15, remaining)),
-                allow_redirects=False,
-            ) as response:
-                if response.status_code == 200:
-                    return response.content
-                reason = f"HTTP {response.status_code}"
-                if response.is_redirect:
-                    location = urlsplit(response.headers["Location"]).path
-                    raise RuntimeError(f"{page}: {reason} redirect to {location}")
-                if response.status_code not in RETRYABLE_STATUS:
-                    raise RuntimeError(f"{page}: {reason}")
-                retry_after = response.headers.get("Retry-After")
-        except (requests.Timeout, requests.ConnectionError, requests.exceptions.ChunkedEncodingError) as exc:
-            reason = f"{type(exc).__name__}: {exc}"
+                timeout=httpx.Timeout(min(15, remaining), connect=min(5, remaining)),
+                follow_redirects=False,
+            )
+        except httpx.TransportError as exc:
+            reason = type(exc).__name__
+            delay = retry_delay(None, attempt)
+        else:
+            status = response.status_code
+            if status == 200:
+                return response.content
+            reason = f"HTTP {status}"
+            if response.is_redirect:
+                location = urlsplit(response.headers.get("Location", "")).path
+                raise RuntimeError(f"Scholar {reason} redirect to {location}")
+            retry_after = response.headers.get("Retry-After")
+            if status == 403:
+                # Only retry a refusal once, and only if the server specifies a future time.
+                delay = retry_delay(retry_after, attempt, require_header=True)
+                if attempt != 1 or not delay:
+                    raise RuntimeError("Scholar HTTP 403: access denied; keeping existing citations")
+            elif status in RETRYABLE_STATUS:
+                delay = retry_delay(retry_after, attempt)
+            else:
+                raise RuntimeError(f"Scholar {reason}")
 
         if attempt == MAX_ATTEMPTS:
-            raise RuntimeError(f"{page}: {reason} after {attempt} attempts")
-        delay = retry_delay(retry_after, attempt)
+            raise RuntimeError(f"Scholar {reason} after {attempt} attempts")
         if delay >= deadline - time.monotonic():
-            raise RuntimeError(f"{page}: {reason}; retry delay of {delay}s exceeds remaining fetch time")
-        print(f"{page}: {reason}; retrying in {delay}s")
+            raise RuntimeError(f"Scholar {reason}: retry delay of {delay}s exceeds remaining fetch time")
+        print(f"Scholar {reason}; retrying in {delay}s")
         time.sleep(delay)
 
 
@@ -103,27 +110,31 @@ def parse_publication(row, author_id):
 
 
 def fetch_publications(author_id):
+    # Use scholarly's default HTTP client without configuring a proxy. Fetch the
+    # profile once instead of loading basics, coauthors and publications separately.
+    client = ProxyGenerator()
+    with client.get_session() as session:
+        html = fetch_page(session, author_id)
+
+    soup = BeautifulSoup(html, "html.parser")
+    if soup.select_one("#captcha-form, #gs_captcha_f, .g-recaptcha"):
+        raise ValueError("Scholar returned a verification page (HTTP 200)")
+    rows = soup.select("#gsc_a_b > tr")
+    more = soup.select_one("button#gsc_bpf_more")
+    if not rows or more is None:
+        raise ValueError("Scholar returned HTTP 200 without a complete publication list")
+    # Scholar's robots.txt disallows cstart queries. Never publish a partial list.
+    if not more.has_attr("disabled") and more.get("aria-disabled") != "true":
+        raise ValueError("Scholar has more pages; keeping existing citations")
+
     papers = {}
-    deadline = time.monotonic() + FETCH_BUDGET_SECONDS
-    with requests.Session() as session:
-        while True:
-            offset = len(papers)
-            html = fetch_page(session, author_id, offset, deadline)
-            soup = BeautifulSoup(html, "html.parser")
-            rows = soup.select("#gsc_a_b > tr")
-            more = soup.select_one("button#gsc_bpf_more")
-            if not rows or more is None:
-                if soup.select_one("#captcha-form, #gs_captcha_f, .g-recaptcha"):
-                    raise ValueError(f"Scholar returned a verification page (HTTP 200) at cstart={offset}")
-                raise ValueError(f"Scholar returned HTTP 200 without a complete publication list at cstart={offset}")
-            for row in rows:
-                paper_id, paper = parse_publication(row, author_id)
-                if paper_id in papers:
-                    raise ValueError(f"repeated publication {paper_id} at cstart={offset}")
-                papers[paper_id] = paper
-            print(f"Read {len(rows)} publication(s) at cstart={offset}")
-            if more.has_attr("disabled") or more.get("aria-disabled") == "true":
-                return papers
+    for row in rows:
+        paper_id, paper = parse_publication(row, author_id)
+        if paper_id in papers:
+            raise ValueError(f"repeated publication {paper_id}")
+        papers[paper_id] = paper
+    print(f"Read {len(papers)} publication(s)")
+    return papers
 
 
 def get_scholar_citations():
@@ -141,7 +152,11 @@ def get_scholar_citations():
         return
 
     papers = fetch_publications(author_id)
-    if papers == existing.get("papers"):
+    previous = existing.get("papers") or {}
+    missing = previous.keys() - papers.keys()
+    if missing:
+        raise ValueError(f"Scholar list is missing {len(missing)} known publication(s); keeping existing citations")
+    if papers == previous:
         print("No changes in citation data.")
         return
     data = {"metadata": {"last_updated": today}, "papers": papers}
